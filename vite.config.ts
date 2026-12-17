@@ -76,10 +76,22 @@ const emitVersionJson = (): Plugin => ({
 // https://vitejs.dev/config/
 export default defineConfig({
   server: { port: 5174 },
-  // es workers keep their dynamic imports (exceljs, xlsx) as shared
-  // chunks instead of inlining them into every worker bundle
+  // es workers keep their dynamic imports (hucre, write-excel-file) as
+  // shared chunks instead of inlining them into every worker bundle
   worker: {
     format: 'es',
+    rollupOptions: {
+      output: {
+        // the spreadsheet library of the import gets a chunk of its own
+        // name: the service worker keeps assets/hucre-*.js out of the
+        // precache and caches it at first use (workbox options below). A
+        // worker's chunks are bundled apart from the app's, so this is
+        // named here and not in build.rollupOptions
+        codeSplitting: {
+          groups: [{ name: 'hucre', test: /node_modules[\\/]hucre[\\/]/ }],
+        },
+      },
+    },
   },
   // cssMinify is needed due to an error in vite:
   // https://github.com/vitejs/vite/issues/21911#issuecomment-4097280874
@@ -127,18 +139,21 @@ export default defineConfig({
         globPatterns: [
           '**/*.{js,jsx,ts,tsx,css,html,ico,png,jpg,svg,webp,json,woff2,woff}',
         ],
-        // xlsx (@e965/xlsx, ~1 MB, import worker) is lazily imported on
-        // first import; don't make every first visit download it.
-        // It is runtime-cached below after first use.
+        // hucre (the import's spreadsheet reader, ~190 KB in its chunk) is
+        // lazily imported on first import; don't make every first visit
+        // download it. It is runtime-cached below after first use.
         // write-excel-file (export, ~71 KB) is small enough to precache
         // version.json must always come from the network (see
         // emitVersionJson above)
-        globIgnores: ['version.json', '**/xlsx-*.js'],
+        globIgnores: ['version.json', '**/hucre-*.js'],
         runtimeCaching: [
           {
-            urlPattern: /\/assets\/xlsx-[^/]+\.js$/,
+            urlPattern: /\/assets\/hucre-[^/]+\.js$/,
             handler: 'CacheFirst',
             options: {
+              // the name stays: a client's existing cache from before
+              // hucre is reused for the new chunk instead of being left
+              // behind with the old one
               cacheName: 'excel-chunks',
               expiration: {
                 maxEntries: 6,
