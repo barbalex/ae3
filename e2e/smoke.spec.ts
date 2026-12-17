@@ -239,7 +239,7 @@ test('xlsx export downloads a real workbook', async ({ page }) => {
 
 test('rco xlsx export pages through the full collection', async ({ page }) => {
   const { readFile } = await import('node:fs/promises')
-  const { read, utils } = await import('@e965/xlsx')
+  const { readSheet } = await import('../src/modules/spreadsheet')
   const collectionId = 'bdf5c7c1-7b0e-11e8-b9a5-bd4f79edbcc4'
   const exportOffsets: (string | null)[] = []
 
@@ -265,8 +265,7 @@ test('rco xlsx export pages through the full collection', async ({ page }) => {
   await page.getByRole('button', { name: 'xlsx exportieren' }).click()
   const download = await downloadPromise
   const bytes = await readFile(await download.path())
-  const workbook = read(bytes, { type: 'buffer' })
-  const rows = utils.sheet_to_json(workbook.Sheets.Daten, { header: 1 })
+  const rows = await readSheet(new Uint8Array(bytes), 'export.xlsx')
 
   expect(rows).toHaveLength(1547)
 
@@ -274,8 +273,7 @@ test('rco xlsx export pages through the full collection', async ({ page }) => {
   await page.getByRole('button', { name: 'csv exportieren' }).click()
   const csvDownload = await csvDownloadPromise
   const csvBytes = await readFile(await csvDownload.path())
-  const csvWorkbook = read(csvBytes, { type: 'buffer' })
-  const csvRows = utils.sheet_to_json(csvWorkbook.Sheets.Sheet1, { header: 1 })
+  const csvRows = await readSheet(new Uint8Array(csvBytes), 'export.csv')
 
   expect(exportOffsets).toEqual([
     '0', '500', '1000', '1500',

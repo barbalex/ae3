@@ -1,15 +1,14 @@
-import { omit } from 'es-toolkit'
+import { readSheet, sheetToObjects } from './spreadsheet'
 
 /**
- * parses an xlsx/xls/csv/ods/dbf/dif file into rows. Runs inside
- * workers/xlsxImport.worker.ts - @e965/xlsx is loaded only there
+ * parses an xlsx/xls/csv/ods file into rows. Runs inside
+ * workers/xlsxImport.worker.ts - the spreadsheet library is loaded only
+ * there (see spreadsheet.ts for the actual reading)
  */
-export const parseXlsx = async (arrayBuffer: ArrayBuffer): Promise<any[]> => {
-  const { read, utils } = await import('@e965/xlsx')
-  const workbook = read(new Uint8Array(arrayBuffer), { type: 'array' })
-  const sheetName = workbook.SheetNames[0]
-  const worksheet = workbook.Sheets[sheetName]
-  return utils
-    .sheet_to_json(worksheet)
-    .map((d: any) => omit(d, ['__rowNum__']))
-}
+export const parseXlsx = async ({
+  data,
+  fileName,
+}: {
+  data: ArrayBuffer
+  fileName: string
+}): Promise<any[]> => sheetToObjects(await readSheet(data, fileName))

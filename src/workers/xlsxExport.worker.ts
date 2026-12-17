@@ -23,7 +23,7 @@ self.onmessage = async (event) => {
       return
     }
     const buffer = await buildXlsxBuffer(payload)
-    // XLSX.write(type: 'array') returns a transferable ArrayBuffer
+    // the buffer is transferred, not copied
     self.postMessage({ id, result: buffer }, [buffer])
   } catch (error) {
     self.postMessage({ id, error: { message: error.message } })

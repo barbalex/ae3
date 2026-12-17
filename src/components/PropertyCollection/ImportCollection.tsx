@@ -201,7 +201,11 @@ export const ImportCollection = ({
     if (file) {
       const reader = new FileReader()
       reader.onload = async () => {
-        const data = await parseImportFile(reader.result as ArrayBuffer)
+        // readAsArrayBuffer was called, so the result is an ArrayBuffer
+        const data = await parseImportFile(
+          reader.result as ArrayBuffer,
+          file.name,
+        )
         // test the data
         setImportData(data)
         const validation = validateImportData(
@@ -266,8 +270,6 @@ export const ImportCollection = ({
             <Dropzone
               onDrop={onDrop}
               accept={{
-                'text/plain': ['.dif'],
-                'application/dbf': ['.dbf'],
                 'text/csv': ['.csv'],
                 'application/vnd.oasis.opendocument.spreadsheet': ['.ods'],
                 'application/vnd.ms-excel': ['.xls'],
@@ -311,7 +313,7 @@ export const ImportCollection = ({
                     Oder hier klicken, um eine Datei auszuwählen.
                     <br />
                     <br />
-                    Akzeptierte Formate: xlsx, xls, csv, ods, dbf, dif
+                    Akzeptierte Formate: xlsx, xls, csv, ods
                   </div>
                 )
               }}

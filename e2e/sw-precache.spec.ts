@@ -2,10 +2,10 @@ import { test, expect } from '@playwright/test'
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 
-// guards the vite-plugin-pwa config in vite.config.js: the ~1.3 MB
-// exceljs/xlsx chunks must not be precached (they are lazily imported
-// on first export/import) but runtime-cache after first use, so
-// repeated offline exports keep working.
+// guards the vite-plugin-pwa config in vite.config.ts: the hucre chunk (the
+// spreadsheet reader of the import) must not be precached (it is lazily
+// imported on first import) but runtime-cache after first use, so repeated
+// offline imports keep working.
 // serves the built app itself on its own port, separate from the
 // dev server the other specs use
 const port = 4199
@@ -56,7 +56,7 @@ test.afterAll(async () => {
   }
 })
 
-test('excel chunks are not precached but runtime-cache on first fetch', async ({
+test('the spreadsheet chunk of the import is not precached but runtime-cache on first fetch', async ({
   browser,
 }) => {
   const ctx = await browser.newContext({ baseURL: base })
@@ -71,26 +71,25 @@ test('excel chunks are not precached but runtime-cache on first fetch', async ({
   await page.reload()
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
 
-  // the precache must not contain the excel chunks
+  // the precache must not contain the spreadsheet library
   const precacheUrls = await page.evaluate(async () => {
     const names = await caches.keys()
     const precache = names.find((n) => n.includes('precache'))
     const cache = await caches.open(precache!)
     return (await cache.keys()).map((r) => r.url)
   })
-  const excelChunks = readdirSync('dist/assets').filter((f) =>
-    /^(xlsx-|exceljs\.min-).*\.js$/.test(f),
+  const readerChunks = readdirSync('dist/assets').filter((f) =>
+    /^hucre-.*\.js$/.test(f),
   )
-  // the excel libraries are lazily imported, so chunks must exist
-  // (since cee3c53 there may be several xlsx- chunks and no exceljs)
-  expect(excelChunks.length).toBeGreaterThan(0)
+  // the library is lazily imported, so its chunk must exist
+  expect(readerChunks.length).toBeGreaterThan(0)
   expect(
-    precacheUrls.filter((u) => excelChunks.some((c) => u.includes(c))),
+    precacheUrls.filter((u) => readerChunks.some((c) => u.includes(c))),
   ).toEqual([])
 
-  // fetching them through the service worker returns 200 and populates
-  // the runtime cache (workbox writes the entry asynchronously)
-  for (const chunk of excelChunks) {
+  // fetching it through the service worker returns 200 and populates the
+  // runtime cache (workbox writes the entry asynchronously)
+  for (const chunk of readerChunks) {
     const status = await page.evaluate(
       async (c) => (await fetch(`assets/${c}`)).status,
       chunk,
@@ -107,8 +106,8 @@ test('excel chunks are not precached but runtime-cache on first fetch', async ({
     }
     const cache = await caches.open('excel-chunks')
     return (await cache.keys()).map((r) => r.url)
-  }, excelChunks)
-  for (const chunk of excelChunks) {
+  }, readerChunks)
+  for (const chunk of readerChunks) {
     expect(runtimeUrls).toContain(`${base}/assets/${chunk}`)
   }
 
