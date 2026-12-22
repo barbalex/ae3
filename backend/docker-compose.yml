@@ -1,7 +1,15 @@
+# the caddy access log and the database login log grow without a limit otherwise
+x-logging: &log-rotate
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   db:
     # specify container name to make it easier to run commands
     container_name: ae_db
+    logging: *log-rotate
     restart: always
     image: ae-db
     # ensure enough shared memory - docker only allows 64mb
@@ -32,6 +40,7 @@ services:
       retries: 5
   postgrest:
     container_name: ae_postgrest
+    logging: *log-rotate
     restart: always
     image: postgrest/postgrest:v16.5
     networks:
@@ -61,6 +70,7 @@ services:
     build:
       context: ./caddy
     container_name: ae_caddy
+    logging: *log-rotate
     networks:
       - network
     depends_on:

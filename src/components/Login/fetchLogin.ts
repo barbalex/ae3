@@ -62,8 +62,15 @@ export const fetchLogin = async ({
     const isNamePassError =
       error.message === 'invalid user or password' ||
       error.message === 'permission denied for relation user'
-    if (isNamePassError) {
-      const message = 'Name oder Passwort nicht bekannt'
+    // ae.login refuses a user name after ten wrong passwords in ten minutes
+    const isThrottledError =
+      error.message ===
+      'too many failed logins, please try again in a few minutes'
+    if (isNamePassError || isThrottledError) {
+      const message =
+        isThrottledError ?
+          'Zu viele fehlgeschlagene Logins. Bitte ein paar Minuten warten.'
+        : 'Name oder Passwort nicht bekannt'
       changeNameErrorText(message)
       return changePassErrorText(message)
     }

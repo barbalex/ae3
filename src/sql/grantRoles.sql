@@ -1,59 +1,49 @@
---revoke all but select on tables in database ae from public;
+-- Privileges of the api roles. Reference for the live database: an existing
+-- database was brought to this state by the migration
+-- backend/db/migrations/2026-12-22-security.sql (and is verified by
+-- backend/db/tests/security_check.sql).
+--
+-- The data is open data: every role may read everything. Writing goes
+-- through row level security (createPolicies.sql), which limits every
+-- writer to the rows of the own organisation.
+
 revoke all on all tables in schema ae from public;
-grant connect on database ae to public;
-grant usage on schema ae to public;
-grant select on all tables in schema ae to public;
+revoke create on schema public from public;
+grant connect on database ae to anon, org_writer, org_admin;
+grant usage on schema ae, auth, public to anon, org_writer, org_admin;
 
--- anon can see all but change nothing
-grant connect on database ae to anon;
-grant usage on schema public, auth, ae, request to anon;
+-- anon reads and calls the read-only rpcs
 grant select on all tables in schema ae to anon;
-grant select on table pg_authid to anon;
-grant execute on function ae.login(text,text) to anon;
-alter default privileges in schema ae
-  grant select on tables to anon;
-alter default privileges in schema ae
-  grant select, usage on sequences to anon;
+grant select, usage on all sequences in schema ae to anon;
+grant execute on all functions in schema ae to anon;
+revoke execute on function ae.delete_pco_of_pc(uuid), ae.delete_rco_of_pc(uuid), ae.error_report_force_defaults() from anon;
 
-grant select on table pg_authid to anon;
-grant execute on function ae.login(text,text) to anon;
-grant execute on function auth.sign(json,text,text) to anon;
-grant execute on function auth.user_role(text,text) to anon;
-grant execute on function request.user_name() to anon;
-grant execute on function request.jwt_claim(text) to anon;
-grant execute on function request.env_var(text) to anon;
+-- writers and admins: everything, narrowed by row level security
+grant all on all tables in schema ae to org_writer, org_admin;
+grant all on all sequences in schema ae to org_writer, org_admin;
+grant execute on all functions in schema ae to org_writer, org_admin;
+revoke truncate, trigger on all tables in schema ae from org_writer, org_admin;
 
-grant connect on database ae to org_admin;
-grant all on schema ae to org_admin;
-grant usage on schema public, auth to org_admin;
-grant all on all tables in schema ae to org_admin;
-grant all on all sequences in schema ae to org_admin;
-grant all on all functions in schema ae to org_admin;
-alter default privileges in schema ae
-  grant all on tables to org_admin;
-alter default privileges in schema ae
-  grant all on sequences to org_admin;
-alter default privileges in schema ae
-  grant all on functions to org_admin;
-grant org_admin to authenticator;
+-- no function is executable by the public, now or later
+revoke execute on all functions in schema ae from public;
+alter default privileges in schema ae revoke execute on functions from public;
 
-grant connect on database ae to org_writer;
-grant all on schema ae to org_writer;
-grant usage on schema public, auth to org_writer;
-grant all on all tables in schema ae to org_writer;
-grant all on all sequences in schema ae to org_writer;
-grant all on all functions in schema ae to org_writer;
-alter default privileges in schema ae
-  grant all on tables to org_writer;
-alter default privileges in schema ae
-  grant all on sequences to org_writer;
-alter default privileges in schema ae
-  grant all on functions to org_writer;
-grant org_writer to authenticator;
+-- postgrest connects as authenticator and switches to the role of the jwt
+grant anon, org_writer, org_admin to authenticator;
 
+-- password hashes: neither the users' nor the database roles'
+revoke all on ae.user from public, anon, org_writer, org_admin;
+grant select (id, name, email) on ae.user to anon, org_writer, org_admin;
+grant insert (id), update (name, email, pass), delete on ae.user to org_admin;
+grant update (name, email, pass) on ae.user to org_writer;
+grant references (id) on ae.user to org_writer, org_admin;
+revoke select on table pg_authid from anon;
 
--- secure pass and role in ae.user:
-revoke all on ae.user from public;
-grant select (id, name, email) on ae.user to anon;
-grant select (id, name, email) on ae.user to org_writer;
-grant select (id, name, email) on ae.user to org_admin;
+-- maintenance tables, rebuilt by scripts (setPcoOfObject.sql): read-only
+revoke insert, update, delete, truncate on ae.tree_category, ae.pco_of_object, ae.rco_of_object from org_writer, org_admin;
+
+-- objects created later are not exposed through the api until they are
+-- granted here (explicitly, that is the point)
+alter default privileges in schema ae revoke all on tables from anon, org_writer, org_admin;
+alter default privileges in schema ae revoke all on sequences from anon;
+alter default privileges in schema ae revoke truncate, trigger on tables from org_writer, org_admin;

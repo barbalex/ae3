@@ -46,7 +46,9 @@ export const rootCountsQuery = (hasToken: boolean) => ({
       apiCount('/taxonomy?type=eq.Lebensraum'),
       apiCount('/property_collection'),
       ...(hasToken ?
-        [apiCount('/user'), apiCount('/organization')]
+        // name the column: pass and role of ae.user are not readable through
+        // the api, and a request without select asks for every column
+        [apiCount('/user?select=id'), apiCount('/organization')]
       : [Promise.resolve(0), Promise.resolve(0)]),
     ])
     return { arten, lebensraeume, pcs, users, organizations }
@@ -56,7 +58,10 @@ export const rootCountsQuery = (hasToken: boolean) => ({
 // cached list values are { rows, complete, loading }: rows accumulate
 // across pages, complete marks the end of the list, loading is set
 // while a further page is being fetched (click on the "more" row)
-const makeListQuery = (queryKey: readonly string[], path: string): TreeListQuery => ({
+const makeListQuery = (
+  queryKey: readonly string[],
+  path: string,
+): TreeListQuery => ({
   queryKey,
   // a refetch (e.g. after a mutation invalidated ['tree']) fetches at
   // least as many rows as were loaded before, so loaded pages survive.
@@ -93,7 +98,8 @@ const listDefs = {
       ['tree', 'pcs'],
       '/property_collection?select=id,name,pcoCount:property_collection_object!property_collection_object_property_collection_id_fkey(count),relCount:relation!relation_property_collection_id_fkey(count)&order=name',
     ),
-  users: () => makeListQuery(['tree', 'users'], '/user?select=id,name&order=name'),
+  users: () =>
+    makeListQuery(['tree', 'users'], '/user?select=id,name&order=name'),
   organizations: () =>
     makeListQuery(['tree', 'orgs'], '/organization?select=id,name&order=name'),
 }
@@ -221,7 +227,12 @@ export const buildTreeRows = ({
       onOpen?.(data, apiRow)
     }
     if (!cached.complete) {
-      rows.push({ type: 'more', queryKey: def.queryKey, level, loading: cached.loading })
+      rows.push({
+        type: 'more',
+        queryKey: def.queryKey,
+        level,
+        loading: cached.loading,
+      })
       // the url points to a child of this folder that the loaded
       // pages do not contain: a later page is needed to expand
       // further (deep links into big levels)
@@ -339,7 +350,11 @@ export const buildTreeRows = ({
     })
   }
 
-  const pushSimpleLevel = ({ def, urlBase, menuType }: {
+  const pushSimpleLevel = ({
+    def,
+    urlBase,
+    menuType,
+  }: {
     def: TreeListQuery
     urlBase: string
     menuType: string

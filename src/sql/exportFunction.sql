@@ -73,9 +73,15 @@ DROP FUNCTION ae.export_all;
 
 DROP FUNCTION IF EXISTS ae.export_all(taxonomies text[], tax_fields tax_field[], tax_filters tax_filter[], pco_filters pco_filter[], pco_properties pco_property[], rco_filters rco_filter[], rco_properties rco_property[], use_synonyms boolean, count integer, object_ids uuid[], sort_field sort_field);
 
+-- Identifiers in the statements this function assembles are quoted with
+-- format(%I); filter comparators and the sort direction come from a
+-- whitelist (auth.export_comparator, auth.export_direction). Until
+-- 2026-12-22 caller supplied text was spliced in unquoted, which made
+-- this function reachable for sql injection by anonymous callers.
 CREATE OR REPLACE FUNCTION ae.export_all(typ text, taxonomies text[], tax_fields tax_field[], tax_filters tax_filter[], pco_filters pco_filter[], pco_properties pco_property[], rco_filters rco_filter[], rco_properties rco_property[], use_synonyms boolean, count integer, object_ids uuid[], sort_field sort_field)
-  RETURNS ae.export_data
-  AS $$
+ RETURNS ae.export_data
+ LANGUAGE plpgsql
+AS $function$
 DECLARE
   taxonomy text;
   rows_sql text;
@@ -172,15 +178,15 @@ BEGIN
         pcoo_name := 'pcoo_' || name;
         IF use_synonyms = TRUE THEN
           -- if synonyms are used, filter pcos via pco_of_object
-          sql := format(' INNER JOIN ae.pco_of_object %4$s ON %4$s.object_id = object.id
-                          INNER JOIN ae.property_collection_object %1$s ON %1$s.id = %4$s.pco_id
-                          INNER JOIN ae.property_collection %2$s ON %2$s.id = %1$s.property_collection_id and %2$s.name = %3$L', pco_name, pc_name, pc_of_pco_filters, pcoo_name);
+          sql := format(' INNER JOIN ae.pco_of_object %4$I ON %4$I.object_id = object.id
+                          INNER JOIN ae.property_collection_object %1$I ON %1$I.id = %4$I.pco_id
+                          INNER JOIN ae.property_collection %2$I ON %2$I.id = %1$I.property_collection_id and %2$I.name = %3$L', pco_name, pc_name, pc_of_pco_filters, pcoo_name);
           rows_sql := rows_sql || sql;
           count_sql := count_sql || sql;
         ELSE
           -- filter directly by property_collection_object
-          sql := format(' INNER JOIN ae.property_collection_object %1$s ON %1$s.object_id = object.id
-                          INNER JOIN ae.property_collection %2$s ON %2$s.id = %1$s.property_collection_id and %2$s.name = %3$L', pco_name, pc_name, pc_of_pco_filters);
+          sql := format(' INNER JOIN ae.property_collection_object %1$I ON %1$I.object_id = object.id
+                          INNER JOIN ae.property_collection %2$I ON %2$I.id = %1$I.property_collection_id and %2$I.name = %3$L', pco_name, pc_name, pc_of_pco_filters);
           rows_sql := rows_sql || sql;
           count_sql := count_sql || sql;
         END IF;
@@ -193,12 +199,12 @@ BEGIN
         -- only join if not already joined due to filtering
         IF cardinality(pcs_of_pco_filters) = 0 THEN
             name := ae.remove_bad_chars(sort_field.pcname); pc_name := 'pc_' || name; pco_name := 'pco_' || name; pcoo_name := 'pcoo_' || name; IF use_synonyms = TRUE THEN
-                sql := format(' LEFT JOIN ae.pco_of_object %3$s ON %3$s.object_id = object.id
-                          INNER JOIN ae.property_collection_object %1$s ON %1$s.id = %3$s.pco_id
-                          INNER JOIN ae.property_collection %2$s ON %2$s.id = %1$s.property_collection_id', pco_name, pc_name, pcoo_name); rows_sql := rows_sql || sql;
+                sql := format(' LEFT JOIN ae.pco_of_object %3$I ON %3$I.object_id = object.id
+                          INNER JOIN ae.property_collection_object %1$I ON %1$I.id = %3$I.pco_id
+                          INNER JOIN ae.property_collection %2$I ON %2$I.id = %1$I.property_collection_id', pco_name, pc_name, pcoo_name); rows_sql := rows_sql || sql;
               ELSE
-                sql := format(' LEFT JOIN ae.property_collection_object %1$s ON %1$s.object_id = object.id
-                          INNER JOIN ae.property_collection %2$s ON %2$s.id = %1$s.property_collection_id', pco_name, pc_name); rows_sql := rows_sql || sql;
+                sql := format(' LEFT JOIN ae.property_collection_object %1$I ON %1$I.object_id = object.id
+                          INNER JOIN ae.property_collection %2$I ON %2$I.id = %1$I.property_collection_id', pco_name, pc_name); rows_sql := rows_sql || sql;
               END IF;
         END IF;
       WHEN 'relation' THEN
@@ -209,13 +215,13 @@ BEGIN
           rco_name := 'rco_' || name;
           IF use_synonyms = TRUE THEN
             sql := format(' INNER JOIN ae.rco_of_object rcoo ON rcoo.object_id = object.id
-                          INNER JOIN ae.relation %1$s ON %1$s.id = rcoo.rco_id
-                          INNER JOIN ae.property_collection %2$s ON %2$s.id = %1$s.property_collection_id', rco_name, pc_name2, sort_field.pcname);
+                          INNER JOIN ae.relation %1$I ON %1$I.id = rcoo.rco_id
+                          INNER JOIN ae.property_collection %2$I ON %2$I.id = %1$I.property_collection_id', rco_name, pc_name2, sort_field.pcname);
             rows_sql := rows_sql || sql;
           ELSE
             -- filter directly by relation
-            sql := format(' INNER JOIN ae.relation %1$s ON %1$s.object_id = object.id
-                          INNER JOIN ae.property_collection %2$s ON %2$s.id = %1$s.property_collection_id', rco_name, pc_name2, sort_field.pcname);
+            sql := format(' INNER JOIN ae.relation %1$I ON %1$I.object_id = object.id
+                          INNER JOIN ae.property_collection %2$I ON %2$I.id = %1$I.property_collection_id', rco_name, pc_name2, sort_field.pcname);
             rows_sql := rows_sql || sql;
           END IF;
         END IF;
@@ -232,14 +238,14 @@ BEGIN
         rco_name := 'rco_' || name;
         IF use_synonyms = TRUE THEN
           sql := format(' INNER JOIN ae.rco_of_object rcoo ON rcoo.object_id = object.id
-                          INNER JOIN ae.relation %1$s ON %1$s.id = rcoo.rco_id
-                          INNER JOIN ae.property_collection %2$s ON %2$s.id = %1$s.property_collection_id and %2$s.name = %3$L', rco_name, pc_name2, pc_of_rco_filters);
+                          INNER JOIN ae.relation %1$I ON %1$I.id = rcoo.rco_id
+                          INNER JOIN ae.property_collection %2$I ON %2$I.id = %1$I.property_collection_id and %2$I.name = %3$L', rco_name, pc_name2, pc_of_rco_filters);
           rows_sql := rows_sql || sql;
           count_sql := count_sql || sql;
         ELSE
           -- filter directly by relation
-          sql := format(' INNER JOIN ae.relation %1$s ON %1$s.object_id = object.id
-                          INNER JOIN ae.property_collection %2$s ON %2$s.id = %1$s.property_collection_id and %2$s.name = %3$L', rco_name, pc_name2, pc_of_rco_filters);
+          sql := format(' INNER JOIN ae.relation %1$I ON %1$I.object_id = object.id
+                          INNER JOIN ae.property_collection %2$I ON %2$I.id = %1$I.property_collection_id and %2$I.name = %3$L', rco_name, pc_name2, pc_of_rco_filters);
           rows_sql := rows_sql || sql;
           count_sql := count_sql || sql;
         END IF;
@@ -258,12 +264,12 @@ BEGIN
     END IF;
     IF cardinality(tax_filters) > 0 THEN
       FOREACH taxfilter IN ARRAY tax_filters LOOP
-        IF taxfilter.comparator IN ('ILIKE', 'LIKE') THEN
-          sql := format(' AND object.properties->>%1$L %2$s %3$L', taxfilter.pname, taxfilter.comparator, '%' || taxfilter.value || '%');
+        IF auth.export_comparator(taxfilter.comparator) IN ('ILIKE', 'LIKE') THEN
+          sql := format(' AND object.properties->>%1$L %2$s %3$L', taxfilter.pname, auth.export_comparator(taxfilter.comparator), '%' || taxfilter.value || '%');
           rows_sql := rows_sql || sql;
           count_sql := count_sql || sql;
         ELSE
-          sql := format(' AND object.properties->>%1$L %2$s %3$L', taxfilter.pname, taxfilter.comparator, taxfilter.value);
+          sql := format(' AND object.properties->>%1$L %2$s %3$L', taxfilter.pname, auth.export_comparator(taxfilter.comparator), taxfilter.value);
           rows_sql := rows_sql || sql;
           count_sql := count_sql || sql;
         END IF;
@@ -273,12 +279,12 @@ BEGIN
     IF cardinality(pco_filters) > 0 THEN
       FOREACH pcofilter IN ARRAY pco_filters LOOP
         pco_name2 := 'pco_' || ae.remove_bad_chars(pcofilter.pcname);
-        IF pcofilter.comparator IN ('ILIKE', 'LIKE') THEN
-          sql := format(' AND %1$s.properties->>%2$L %3$s %4$L', pco_name2, pcofilter.pname, pcofilter.comparator, '%' || pcofilter.value || '%');
+        IF auth.export_comparator(pcofilter.comparator) IN ('ILIKE', 'LIKE') THEN
+          sql := format(' AND %1$I.properties->>%2$L %3$s %4$L', pco_name2, pcofilter.pname, auth.export_comparator(pcofilter.comparator), '%' || pcofilter.value || '%');
           rows_sql := rows_sql || sql;
           count_sql := count_sql || sql;
         ELSE
-          sql := format(' AND %1$s.properties->>%2$L %3$s %4$L', pco_name2, pcofilter.pname, pcofilter.comparator, pcofilter.value);
+          sql := format(' AND %1$I.properties->>%2$L %3$s %4$L', pco_name2, pcofilter.pname, auth.export_comparator(pcofilter.comparator), pcofilter.value);
           rows_sql := rows_sql || sql;
           count_sql := count_sql || sql;
         END IF;
@@ -288,16 +294,16 @@ BEGIN
     IF cardinality(rco_filters) > 0 THEN
       FOREACH rcofilter IN ARRAY rco_filters LOOP
         rco_name2 := 'rco_' || ae.remove_bad_chars(rcofilter.pcname);
-        IF rcofilter.comparator IN ('ILIKE', 'LIKE') THEN
-          sql := format(' AND %1$s.properties->>%2$L %3$s %4$L', rco_name2, rcofilter.pname, rcofilter.comparator, '%' || rcofilter.value || '%');
+        IF auth.export_comparator(rcofilter.comparator) IN ('ILIKE', 'LIKE') THEN
+          sql := format(' AND %1$I.properties->>%2$L %3$s %4$L', rco_name2, rcofilter.pname, auth.export_comparator(rcofilter.comparator), '%' || rcofilter.value || '%');
           rows_sql := rows_sql || sql;
           count_sql := count_sql || sql;
         ELSE
-          sql := format(' AND %1$s.properties->>%2$L %3$s %4$L', rco_name2, rcofilter.pname, rcofilter.comparator, rcofilter.value);
+          sql := format(' AND %1$I.properties->>%2$L %3$s %4$L', rco_name2, rcofilter.pname, auth.export_comparator(rcofilter.comparator), rcofilter.value);
           rows_sql := rows_sql || sql;
           count_sql := count_sql || sql;
         END IF;
-        sql := format(' AND %1$s.relation_type = %2$L', rco_name2, rcofilter.relationtype);
+        sql := format(' AND %1$I.relation_type = %2$L', rco_name2, rcofilter.relationtype);
         rows_sql := rows_sql || sql;
         count_sql := count_sql || sql;
       END LOOP;
@@ -328,8 +334,8 @@ BEGIN
           END IF;
       END CASE;
       -- deal with fieldname length max 64
-      orderby_sql_in_insert := format(' ORDER BY %1$s.properties->>%2$L %3$s NULLS LAST', tablename, sort_field.pname, sort_field.direction);
-      orderby_sql_in_select := format(' ORDER BY %1$s %2$s NULLS LAST', fieldname, sort_field.direction);
+      orderby_sql_in_insert := format(' ORDER BY %1$I.properties->>%2$L %3$s NULLS LAST', tablename, sort_field.pname, auth.export_direction(sort_field.direction));
+      orderby_sql_in_select := format(' ORDER BY %1$I %2$s NULLS LAST', fieldname, auth.export_direction(sort_field.direction));
       rows_sql := rows_sql || orderby_sql_in_insert;
     END IF;
     IF count > 0 THEN
@@ -360,7 +366,7 @@ BEGIN
         END IF;
         -- TODO: Error fetching data: $Spalte »ch_bafu_2001__trockenwiesen_und_weiden_von_nationaler_bedeutung« von Relation »_tmp« existiert bereits
         EXECUTE format('ALTER TABLE _tmp ADD COLUMN if not exists %I text', fieldname);
-        EXECUTE format('UPDATE _tmp SET %1$s = (SELECT properties ->> %2$L FROM ae.object WHERE id = _tmp.id)', fieldname, taxfield.pname);
+        EXECUTE format('UPDATE _tmp SET %1$I = (SELECT properties ->> %2$L FROM ae.object WHERE id = _tmp.id)', fieldname, taxfield.pname);
       END LOOP;
     END IF;
     -- add property fields as extra columns and insert values
@@ -372,7 +378,7 @@ BEGIN
         -- join for synonyms if used
         IF use_synonyms = TRUE THEN
           sql2 := format('
-            UPDATE _tmp SET %1$s = (
+            UPDATE _tmp SET %1$I = (
             SELECT distinct on (pcoo.object_id) pco.properties ->> %2$L 
             FROM ae.pco_of_object pcoo
               INNER JOIN ae.property_collection_object pco on pco.id = pcoo.pco_id
@@ -381,7 +387,7 @@ BEGIN
               pcoo.object_id = _tmp.id)', fieldname, pcoproperty.pname, pcoproperty.pcname);
         ELSE
           sql2 := format('
-            UPDATE _tmp SET %1$s = (
+            UPDATE _tmp SET %1$I = (
             SELECT properties ->> %2$L 
             FROM ae.property_collection_object pco 
             inner join ae.property_collection pc on pc.id = pco.property_collection_id and pc.name = %3$L
@@ -420,7 +426,7 @@ BEGIN
         IF use_synonyms = TRUE THEN
           IF rcoproperty.pname = 'Beziehungspartner' AND cardinality(rco_properties_beziehungspartner_of_this_pc_bp) = 0 THEN
             sql2 := format('
-            UPDATE _tmp SET %1$s = (
+            UPDATE _tmp SET %1$I = (
               SELECT distinct
                 string_agg(rel_object.name || '' ('' || rel_object.id || '')'', '' | '')
               FROM ae.rco_of_object rcoo
@@ -433,7 +439,7 @@ BEGIN
               GROUP BY rco.object_id)', fieldname, rcoproperty.pcname, rcoproperty.relationtype);
           ELSE
             sql2 := format('
-            UPDATE _tmp SET %1$s = (
+            UPDATE _tmp SET %1$I = (
               SELECT distinct
                 string_agg(rel_object.name || '' ('' || rel_object.id || ''): '' || (rco.properties ->> %2$L), '' | '' ORDER BY (rco.properties ->> %2$L))
               FROM ae.rco_of_object rcoo
@@ -450,7 +456,7 @@ BEGIN
             sql2 := format(' UPDATE
               _tmp
             SET
-              %1$s = (
+              %1$I = (
                 SELECT distinct
                   string_agg(rel_object.name || '' ('' || rel_object.id || '')'', '' | '')
                 FROM ae.relation rco
@@ -465,7 +471,7 @@ BEGIN
             sql2 := format(' UPDATE
               _tmp
             SET
-              %1$s = (
+              %1$I = (
                 SELECT distinct
                   string_agg(rel_object.name || '' ('' || rel_object.id || ''): '' || (rco.properties ->> %2$L), '' | '' ORDER BY (rco.properties ->> %2$L))
                 FROM ae.relation rco
@@ -504,15 +510,8 @@ BEGIN
     DROP TABLE _tmp;
     DROP TABLE _tmp_count;
 END
-$$
-LANGUAGE plpgsql;
+$function$;
 
-ALTER FUNCTION ae.export_all(typ text, taxonomies text[], tax_fields tax_field[], tax_filters tax_filter[], pco_filters pco_filter[], pco_properties pco_property[], rco_filters rco_filter[], rco_properties rco_property[], use_synonyms boolean, count integer, object_ids uuid[], sort_field sort_field) OWNER TO postgres;
-
--- jsonb wrapper: PostgREST cannot pass arrays of composite arguments,
--- so the frontend calls this via POST /rpc/export_all_json instead,
--- passing the whole payload as the named "params" argument
--- ('Prefer: params=single-object' was dropped in postgrest v13).
 CREATE OR REPLACE FUNCTION ae.export_all_json(params jsonb)
   RETURNS ae.export_data
   AS $fn$

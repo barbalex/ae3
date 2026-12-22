@@ -30,16 +30,15 @@ CREATE CONSTRAINT TRIGGER ensure_user_role_exists
 
 CREATE OR REPLACE FUNCTION auth.encrypt_pass()
   RETURNS TRIGGER
-  AS $$
+  LANGUAGE plpgsql
+AS $$
 BEGIN
-  IF tg_op = 'INSERT' OR NEW.pass <> OLD.pass THEN
-    NEW.pass = crypt(NEW.pass, gen_salt('bf'));
+  IF tg_op = 'INSERT' OR NEW.pass IS DISTINCT FROM OLD.pass THEN
+    NEW.pass = crypt(NEW.pass, gen_salt('bf', 12));
   END IF;
   RETURN new;
-END
-$$
-LANGUAGE plpgsql;
-
+END;
+$$;
 -- We’ll use the pgcrypto extension and a trigger
 -- to keep passwords safe in the user table
 DROP TRIGGER IF EXISTS encrypt_pass ON ae.user;
@@ -68,19 +67,68 @@ BEGIN
 END;
 $$;
 
--- Login function which takes an user name and password
--- and returns JWT if the credentials match a user in the internal table
+CREATE EXTENSION IF NOT EXISTS dblink;
+
+CREATE TABLE IF NOT EXISTS auth.login_failure (
+  username text PRIMARY KEY,
+  fail_count integer NOT NULL DEFAULT 0,
+  last_failure timestamptz NOT NULL DEFAULT now()
+);
+REVOKE ALL ON auth.login_failure FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION auth.record_login_failure(p_username text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, auth AS $$
+BEGIN
+  -- fails open: bookkeeping must never keep a user from logging in
+  BEGIN
+    PERFORM public.dblink_exec('dbname=ae user=postgres', format($sql$
+      INSERT INTO auth.login_failure (username, fail_count, last_failure)
+      VALUES (%L, 1, now())
+      ON CONFLICT (username) DO UPDATE SET
+        fail_count = CASE
+          WHEN auth.login_failure.last_failure < now() - interval '10 minutes' THEN 1
+          ELSE auth.login_failure.fail_count + 1 END,
+        last_failure = now()$sql$, p_username));
+  EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'could not record failed login for %: %', p_username, SQLERRM;
+  END;
+END;
+$$;
+
+-- security definer: reads the password column with the owner's rights, so
+-- anon needs no select on it. The arguments are only ever used as values.
 CREATE OR REPLACE FUNCTION ae.login(username text, pass text)
-  RETURNS auth.jwt_token
-  AS $fn$
+RETURNS auth.jwt_token
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public, auth
+AS $fn$
 declare
   _role name;
   result auth.jwt_token;
+  _failures integer;
+  _last_failure timestamptz;
 begin
+  -- at most 10 wrong passwords per user name in 10 minutes. Further
+  -- attempts fail without hashing until ten minutes have passed since the
+  -- last counted failure, which also keeps the connection pool free.
+  -- Trade-off: whoever keeps sending wrong passwords for one user name can
+  -- keep that user from logging in (visible in the api access log).
+  select lf.fail_count, lf.last_failure into _failures, _last_failure
+  from auth.login_failure lf where lf.username = $1;
+  if _failures >= 10 and _last_failure > now() - interval '10 minutes' then
+    raise exception 'too many failed logins, please try again in a few minutes';
+  end if;
+
   select auth.user_role($1, $2) into _role;
   if _role is null then
+    perform auth.record_login_failure($1);
     raise invalid_password using message = 'invalid user or password';
   end if;
+
+  delete from auth.login_failure lf where lf.username = $1;
+  delete from auth.login_failure lf where lf.last_failure < now() - interval '1 day';
 
   select auth.sign(
       row_to_json(r), current_setting('app.jwt_secret')
@@ -98,9 +146,7 @@ begin
     $1,
     extract(epoch FROM (now() + interval '1 week')))::auth.jwt_token;
 end;
-$fn$
-LANGUAGE plpgsql;
-
+$fn$;
 -- Reads the username from the JWT claims.
 -- PostgREST (v12) sets the 'request.jwt.claims' GUC with the full claim json,
 -- older PostGraphile versions set one GUC per claim.
@@ -339,48 +385,81 @@ CREATE TYPE ae.prop_value AS (
 );
 
 -- TODO: ater fetching with apollo (sometimes?) last row is null
+-- not exposed by postgrest (schema auth is not in PGRST_DB_SCHEMAS)
+CREATE OR REPLACE FUNCTION auth.assert_identifier(p_value text, p_allowed text[])
+RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+  IF p_value IS NULL OR NOT (p_value = ANY (p_allowed)) THEN
+    RAISE EXCEPTION 'invalid identifier: %', coalesce(p_value, '<null>')
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  RETURN p_value;
+END;
+$$;
+
+-- the comparison operators the export ui offers (src/components/Export/
+-- ChooseColumn/Filter/ComparatorSelect.tsx)
+CREATE OR REPLACE FUNCTION auth.export_comparator(p_value text)
+RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE
+  v text := coalesce(upper(nullif(btrim(p_value), '')), '=');
+BEGIN
+  IF v NOT IN ('=', '<>', '!=', '>', '>=', '<', '<=', 'LIKE', 'ILIKE') THEN
+    RAISE EXCEPTION 'invalid comparator: %', coalesce(p_value, '<null>')
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  RETURN v;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION auth.export_direction(p_value text)
+RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE
+  v text := coalesce(upper(nullif(btrim(p_value), '')), 'ASC');
+BEGIN
+  IF v NOT IN ('ASC', 'DESC') THEN
+    RAISE EXCEPTION 'invalid sort direction: %', coalesce(p_value, '<null>')
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  RETURN v;
+END;
+$$;
+
+-- only the three combinations the export filter uses (Value.tsx files in
+-- src/components/Export): object/taxonomy_id/taxonomy,
+-- property_collection_object/property_collection_id/property_collection and
+-- relation/property_collection_id/property_collection
 CREATE OR REPLACE FUNCTION ae.prop_values_function(table_name text, prop_name text, pc_field_name text, pc_table_name text, pc_name text)
   RETURNS SETOF ae.prop_value
-  AS $$
+  LANGUAGE plpgsql STABLE
+AS $$
 DECLARE
-  sql text := 'SELECT DISTINCT properties->>' || quote_literal(prop_name) || ' AS value FROM ae.' || table_name || ' INNER JOIN ae.' || pc_table_name || ' ON ae.' || table_name || '.' || pc_field_name || ' = ae.' || pc_table_name || '.id WHERE ae.' || pc_table_name || '.name = ' || quote_literal(pc_name) || ' ORDER BY value';
+  t text := format('%I', auth.assert_identifier(table_name, ARRAY['object', 'property_collection_object', 'relation']));
+  pc text := format('%I', auth.assert_identifier(pc_table_name, ARRAY['property_collection', 'taxonomy']));
+  f text := format('%I', auth.assert_identifier(pc_field_name, ARRAY['property_collection_id', 'taxonomy_id']));
+  sql text := format(
+    'SELECT DISTINCT properties->>%1$L AS value FROM ae.%2$s INNER JOIN ae.%3$s ON ae.%2$s.%4$s = ae.%3$s.id WHERE ae.%3$s.name = %5$L ORDER BY value',
+    prop_name, t, pc, f, pc_name);
 BEGIN
-  --RAISE EXCEPTION  'sql: %', sql;
   RETURN QUERY EXECUTE sql;
-END
-$$
-LANGUAGE plpgsql
-STABLE;
+END;
+$$;
 
-ALTER FUNCTION ae.prop_values_function(table_name text, prop_name text, pc_field_name text, pc_table_name text, pc_name text) OWNER TO postgres;
-
--- example query for prop_values_function:
---SELECT distinct properties->'Artwert' AS value
---FROM ae.property_collection_object
---INNER JOIN ae.property_collection ON ae.property_collection_object.property_collection_id = ae.property_collection.id
---WHERE ae.property_collection.name = 'ZH Artwert (2000)' and ae.property_collection_object.properties->>'Artwert' like '2'
---ORDER BY value
 CREATE OR REPLACE FUNCTION ae.prop_values_filtered_function(table_name text, prop_name text, pc_field_name text, pc_table_name text, pc_name text, prop_value text)
   RETURNS SETOF ae.prop_value
-  AS $$
+  LANGUAGE plpgsql STABLE
+AS $$
 DECLARE
-  sql text := format('
-  SELECT DISTINCT properties->>%1$L AS value 
-  FROM ae.%2$s 
-    INNER JOIN ae.%3$s ON ae.%2$s.%4$s = ae.%3$s.id 
-  WHERE 
-    ae.%3$s.name = %5$L 
-    and ae.%2$s.properties->>%1$L like %6$L 
-  ORDER BY value', prop_name, table_name, pc_table_name, pc_field_name, pc_name, '%' || prop_value || '%');
+  t text := format('%I', auth.assert_identifier(table_name, ARRAY['object', 'property_collection_object', 'relation']));
+  pc text := format('%I', auth.assert_identifier(pc_table_name, ARRAY['property_collection', 'taxonomy']));
+  f text := format('%I', auth.assert_identifier(pc_field_name, ARRAY['property_collection_id', 'taxonomy_id']));
+  sql text := format(
+    'SELECT DISTINCT properties->>%1$L AS value FROM ae.%2$s INNER JOIN ae.%3$s ON ae.%2$s.%4$s = ae.%3$s.id WHERE ae.%3$s.name = %5$L and ae.%2$s.properties->>%1$L like %6$L ORDER BY value',
+    prop_name, t, pc, f, pc_name, '%' || prop_value || '%');
 BEGIN
-  --RAISE EXCEPTION  'sql: %', sql;
   RETURN QUERY EXECUTE sql;
-END
-$$
-LANGUAGE plpgsql
-STABLE;
-
-ALTER FUNCTION ae.prop_values_filtered_function(table_name text, prop_name text, pc_field_name text, pc_table_name text, pc_name text, prop_value text) OWNER TO postgres;
+END;
+$$;
 
 CREATE OR REPLACE FUNCTION ae.property_collection_by_property_name(property_name text)
   RETURNS SETOF ae.property_collection
