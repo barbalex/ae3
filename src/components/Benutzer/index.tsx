@@ -17,6 +17,7 @@ import { TCs } from './TCs'
 import { apiFetch } from '../../modules/api'
 import { Spinner } from '../shared/Spinner'
 import { ErrorBoundary } from '../shared/ErrorBoundary'
+import { useUserIsWriter } from '../shared/useUserIsWriter'
 import {
   scrollIntoViewAtom,
   loginUsernameAtom,
@@ -64,6 +65,20 @@ const User = () => {
     (!!email && !!data && !!user && email !== user?.email)
   const userIsLoggedIn =
     !!user && !!loginUsername && user?.name === loginUsername
+  // the user changes the own password; an organisation admin sets it for
+  // somebody else. New users get a random password and cannot log in until
+  // an admin sets one
+  const { userIsWriter: userIsOrganisationAdmin } = useUserIsWriter(
+    ['orgAdmin'],
+    null,
+  )
+  const passwordField =
+    userIsLoggedIn ? 'change'
+    : !userIsOrganisationAdmin ? null
+    : user?.name ? 'set'
+    : 'new'
+  const passwordLabel =
+    passwordField === 'change' ? 'Passwort ändern' : 'Passwort setzen'
 
   // sync the form fields when the fetched user changes — during
   // render instead of in an effect
@@ -168,14 +183,17 @@ const User = () => {
                 {emailErrorText}
               </FormHelperText>
             </FormControl>
-            {userIsLoggedIn && (
+            {passwordField && (
               <FormControl
                 fullWidth
                 variant="standard"
+                aria-describedby={
+                  passwordField === 'new' ? 'pass-new-help-text' : undefined
+                }
               >
                 <TextField
                   name="passNew"
-                  label="Passwort ändern"
+                  label={passwordLabel}
                   type="password"
                   value={passNew || ''}
                   onChange={onChangePassNew}
@@ -183,6 +201,11 @@ const User = () => {
                   autoComplete="new-password"
                   variant="standard"
                 />
+                {passwordField === 'new' && (
+                  <FormHelperText id="pass-new-help-text">
+                    Ohne Passwort kann sich die Person nicht anmelden.
+                  </FormHelperText>
+                )}
               </FormControl>
             )}
             <Button

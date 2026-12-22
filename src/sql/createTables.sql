@@ -7,7 +7,10 @@ CREATE TABLE ae.user (
   email text UNIQUE,
   -- is this still used?
   role name NOT NULL DEFAULT 'org_writer' CHECK (length(ROLE) < 512),
-  pass text NOT NULL DEFAULT 'secret' CHECK (length(pass) > 5),
+  -- random (2026-12-22-security.user-default-password.sql): a new user
+  -- cannot log in until an organisation admin sets a password on the user
+  -- page. auth.encrypt_pass hashes whatever lands in the column
+  pass text NOT NULL DEFAULT encode(gen_random_bytes(24), 'hex') CHECK (length(pass) > 5),
   CONSTRAINT proper_email CHECK (email ~* '^[A-Za-z0-9._%-]+@[A-Za-z0-9.-]+[.][A-Za-z]+$')
 );
 

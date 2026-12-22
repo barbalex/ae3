@@ -2,6 +2,8 @@ import { test, expect } from '@playwright/test'
 
 import type { Page } from '@playwright/test'
 
+import { login } from './login'
+
 // role tests: login via ae.login and the taxonomy-writer gating of the
 // tree context menu. Uses the dev-only seeded users from
 // backend-dev/db/init/05_test_users.sql (see CLAUDE.md "Testing user
@@ -9,25 +11,6 @@ import type { Page } from '@playwright/test'
 // with the seed applied.
 
 const TEST_PASS = 'ae3-test-pass'
-
-const login = async (page: Page, username: string) => {
-  await page.goto('/Login')
-  await page.getByLabel('Name').fill(username)
-  // blurring the name field stores it in state; the login fires on blur
-  // of the pass field once both fields are set
-  await page.getByLabel('Name').blur()
-  // the pass input's label association is broken (InputLabel points to
-  // the nonexistent id "password"), so target the input by its real id
-  await page.locator('#adornment-password').fill(TEST_PASS)
-  await page.locator('#adornment-password').blur()
-
-  // the abmelden button renders as soon as the token is set
-  await expect(
-    page.getByRole('button', { name: 'abmelden' }),
-  ).toBeVisible()
-  // fetchLogin navigates home after 2s
-  await page.waitForURL('/', { timeout: 15_000 })
-}
 
 // opens Arten and right-clicks the first taxonomy row, whose menu
 // (CmTaxonomy) is taxWriterOnly. The userRole response is awaited so the
@@ -49,7 +32,7 @@ const rightClickFirstTaxonomy = async (page: Page) => {
 test('taxonomy writer logs in and gets the writer context menu', async ({
   page,
 }) => {
-  await login(page, 'test-taxonomy-writer')
+  await login(page, 'test-taxonomy-writer', TEST_PASS)
   await rightClickFirstTaxonomy(page)
 
   const menu = page.getByRole('menu')
@@ -62,7 +45,7 @@ test('taxonomy writer logs in and gets the writer context menu', async ({
 test('collection writer logs in but gets no taxonomy writer menu', async ({
   page,
 }) => {
-  await login(page, 'test-collection-writer')
+  await login(page, 'test-collection-writer', TEST_PASS)
   await rightClickFirstTaxonomy(page)
 
   // orgCollectionWriter is no taxonomy writer: the taxWriterOnly menu

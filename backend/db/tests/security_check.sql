@@ -1,10 +1,11 @@
 -- Security regression check for the ae database (2026-12-22).
 --
--- Run as postgres after the 2026-12-22-security.sql migration, on any stack:
+-- Run as postgres after the 2026-12-22 migrations, on any stack:
 --   docker exec -i ae_db psql -U postgres -d ae -v ON_ERROR_STOP=1 < backend/db/tests/security_check.sql
 --
 -- It passes in both phases of ae.user (see "privileges" below) and says in a
--- notice which one the stack is in.
+-- notice which one the stack is in. The other migrations are not optional
+-- for it: a stack without them fails the check.
 --
 -- Prints one "ok" line per invariant and stops with a FAILED message at the
 -- first one that does not hold. Everything it writes happens inside a
@@ -204,6 +205,18 @@ WITH new_user AS (
   RETURNING left(pass, 7) AS prefix
 )
 SELECT pg_temp.check((SELECT prefix FROM new_user) = '$2a$12$', 'new passwords are hashed with bcrypt cost 12');
+-- the app creates a user with an id only, so the table default is the
+-- password. It was 'secret' until 2026-12-22-security.user-default-password.sql,
+-- and names are open data: anybody could log in as a new user
+WITH new_users AS (
+  INSERT INTO ae.user (id, name) VALUES
+    ('dddddddd-0000-4000-8000-000000000001', 'sih-check-default-1'),
+    ('dddddddd-0000-4000-8000-000000000002', 'sih-check-default-2')
+  RETURNING pass
+)
+SELECT pg_temp.check((SELECT count(DISTINCT pass) = 2 AND bool_and(pass <> crypt('secret', pass)) FROM new_users),
+                     'new users get different random passwords');
+SELECT pg_temp.expect_error('select ae.login(''sih-check-default-1'', ''secret'')', '28P01', 'a new user cannot log in with the old default password');
 
 SELECT '=== as a writer without any organisation' AS "security check";
 SET LOCAL ROLE org_writer;

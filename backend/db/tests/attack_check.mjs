@@ -443,6 +443,64 @@ report(
   `statuses of 12 wrong attempts: ${[...new Set(tries)].join(',')} -> ${tries.at(-1) === 401 || tries.at(-1) === 400 ? 'refused after the 10th' : 'still checked'}`,
 )
 
+// ---------------------------------------------------------------- 7. the default password of new users
+// the app creates a user with an id only, so the table default is the
+// password, and names are open data: until
+// 2026-12-22-security.user-default-password.sql every new user had 'secret'
+const newId = randomUUID()
+const newName = 'sih-attack-new-user'
+psql(
+  `delete from ae.user where name = '${newName}'; delete from auth.login_failure where username = '${newName}'`,
+)
+const adminToken = (
+  await call('POST', '/rpc/login', {
+    username: 'test-org-admin',
+    pass: 'ae3-test-pass',
+  })
+).json?.token
+// select=id: without it postgREST returns every column, pass and role among them
+const newUser = `/user?id=eq.${newId}&select=id`
+const created = await call(
+  'POST',
+  '/user?select=id',
+  [{ id: newId }],
+  adminToken,
+)
+await call(
+  'PATCH',
+  newUser,
+  { name: newName, email: `${newName}@example.ch` },
+  adminToken,
+)
+const withDefault = await call('POST', '/rpc/login', {
+  username: newName,
+  pass: 'secret',
+})
+// control: the admin sets a password, which logs the new user in
+await call(
+  'PATCH',
+  newUser,
+  {
+    name: newName,
+    email: `${newName}@example.ch`,
+    pass: 'sih-attack-pass',
+  },
+  adminToken,
+)
+const withSet = await call('POST', '/rpc/login', {
+  username: newName,
+  pass: 'sih-attack-pass',
+})
+await call('DELETE', newUser, undefined, adminToken)
+psql(`delete from auth.login_failure where username = '${newName}'`)
+report(
+  "anyone: log in as a new user with the table's default password",
+  created.status === 201 &&
+    withDefault.status !== 200 &&
+    withSet.status === 200,
+  `user created: http ${created.status}; login with 'secret': ${withDefault.status} -> ${withDefault.status === 200 ? 'LOGGED IN' : 'refused'}; control, login with the password the admin set: ${withSet.status}`,
+)
+
 const open = rows.filter((r) => !r.secureInAfter)
 console.log(
   `\n${rows.length - open.length} of ${rows.length} checks in the secure state`,
