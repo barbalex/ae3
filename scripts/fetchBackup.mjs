@@ -4,8 +4,8 @@
 // makes this cheap when nothing changed; /sik_data/last.backup in the
 // db container always holds the newest uploaded backup either way.
 // afterwards rebuild the dev stack with a fresh volume:
-//   docker compose -f backend-dev/docker-compose.yaml down -v
-//   docker compose -f backend-dev/docker-compose.yaml up -d --build
+//   docker compose -f backend-dev/docker-compose.yml down -v
+//   docker compose -f backend-dev/docker-compose.yml up -d --build
 // (down -v deletes the local dev data!)
 import { execFileSync } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
@@ -53,5 +53,5 @@ if (!existsSync(target) || statSync(target).size < 10_000_000) {
 const mb = Math.round(statSync(target).size / 100_000) / 10
 console.log(`backend-dev/db/ae.backup updated (${mb} MB)`)
 console.log(
-  'rebuild the dev stack against it: docker compose -f backend-dev/docker-compose.yaml down -v && up -d --build',
+  'rebuild the dev stack against it: docker compose -f backend-dev/docker-compose.yml down -v && up -d --build',
 )
