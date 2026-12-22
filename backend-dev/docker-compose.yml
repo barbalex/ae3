@@ -1,8 +1,16 @@
 # name: ae
+# the caddy access log and the database login log grow without a limit otherwise
+x-logging: &log-rotate
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   db:
     # specify container name to make it easier to run commands
     container_name: ae_db
+    logging: *log-rotate
     restart: always
     image: ae-db-dev
     # ensure enough shared memory - docker only allows 64mb
@@ -35,6 +43,7 @@ services:
       retries: 5
   postgrest:
     container_name: ae_postgrest
+    logging: *log-rotate
     restart: always
     image: postgrest/postgrest:v16.5
     networks:
@@ -46,7 +55,7 @@ services:
       # projects claiming 3000 (apf2, ps). Ae3 dev port block: 5433/8093.
       # Update src/modules/api.js, playwright.config.js and CLAUDE.md when
       # changing this.
-      - "8093:3000"
+      - "127.0.0.1:8093:3000"
     depends_on:
       db:
         condition: service_healthy

@@ -6,6 +6,12 @@
 }
 
 api.arteigenschaften.ch {
+  # one json line per request in `docker logs ae_caddy`: the only record of
+  # what reaches the api (failed logins, scans for /user, ...)
+  log {
+    output stdout
+    format json
+  }
   # postgrest handles CORS itself (PGRST_SERVER_CORS_ENABLED)
   handle_path /postgrest/* {
     reverse_proxy ae_postgrest:3000
