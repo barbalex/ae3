@@ -12,6 +12,8 @@
 //
 // Companions: attack_check.mjs (the attacks must stay refused) and
 // security_check.sql (database level, also runs against production).
+import { execFileSync } from 'node:child_process'
+
 const B = process.argv[2] ?? 'http://localhost:8093'
 
 const call = async (method, path, body, token, extraHeaders = {}) => {
@@ -222,6 +224,8 @@ const admin = await call('POST', '/rpc/login', {
   pass: TEST_PASS,
 }).then((r) => r.json?.token)
 const NEW = 'cccccccc-0000-4000-8000-000000000001'
+// different on every run: failed logins count towards the lockout of a name
+const NEW_NAME = `sih-check-user-${process.pid.toString(36)}`
 await call('DELETE', `/organization_user?user_id=eq.${NEW}`, undefined, admin)
 await call('DELETE', `/user?id=eq.${NEW}`, undefined, admin)
 const step = async (name, method, path, body, token = admin) => {
@@ -231,8 +235,8 @@ const step = async (name, method, path, body, token = admin) => {
 await step('create user', 'POST', '/user', [{ id: NEW }])
 await step('read the new user', 'GET', userById(NEW))
 await step('set name and email', 'PATCH', `/user?id=eq.${NEW}`, {
-  name: 'sih-check-user',
-  email: 'sih-check-user@example.ch',
+  name: NEW_NAME,
+  email: `${NEW_NAME}@example.ch`,
 })
 await step('create organisation user', 'POST', '/organization_user?select=id', [
   { organization_id: org.id },
@@ -261,15 +265,31 @@ await step(
   'GET',
   `/organization?id=eq.${org.id}&select=id,name,organizationUsers:organization_user(id,organizationId:organization_id,userId:user_id,userByUserId:user_id(id,name),role)`,
 )
-// the new user logs in with the table default password (known gap, see
-// CLAUDE.md "Security model") and changes it
-const firstLogin = await call('POST', '/rpc/login', {
-  username: 'sih-check-user',
+// a new user gets a random password (2026-12-22-security.user-default-password
+// .sql): the old table default 'secret' must not log it in. The organisation
+// admin sets a password instead, as the user page offers
+const withDefault = await call('POST', '/rpc/login', {
+  username: NEW_NAME,
   pass: 'secret',
 })
 note(
   'admin',
-  'user management: the new user logs in',
+  'user management: the old default password does not log the new user in',
+  withDefault,
+  withDefault.status !== 200,
+)
+await step('the admin sets the password', 'PATCH', `/user?id=eq.${NEW}`, {
+  name: NEW_NAME,
+  email: `${NEW_NAME}@example.ch`,
+  pass: 'sih-check-pass',
+})
+const firstLogin = await call('POST', '/rpc/login', {
+  username: NEW_NAME,
+  pass: 'sih-check-pass',
+})
+note(
+  'admin',
+  'user management: the new user logs in with the password the admin set',
   firstLogin,
   firstLogin.status === 200 && typeof firstLogin.json?.token === 'string',
 )
@@ -278,26 +298,26 @@ await step(
   'PATCH',
   `/user?id=eq.${NEW}`,
   {
-    name: 'sih-check-user',
-    email: 'sih-check-user@example.ch',
-    pass: 'sih-check-pass',
+    name: NEW_NAME,
+    email: `${NEW_NAME}@example.ch`,
+    pass: 'sih-check-pass-2',
   },
   firstLogin.json?.token,
 )
 const secondLogin = await call('POST', '/rpc/login', {
-  username: 'sih-check-user',
-  pass: 'sih-check-pass',
+  username: NEW_NAME,
+  pass: 'sih-check-pass-2',
 })
 note(
   'admin',
-  'user management: login with the new password',
+  'user management: login with the password the user set',
   secondLogin,
   secondLogin.status === 200,
 )
 // a writer must not be able to take over that account
 await call('PATCH', `/user?id=eq.${NEW}`, { pass: 'taken-over' }, writer)
 const takeover = await call('POST', '/rpc/login', {
-  username: 'sih-check-user',
+  username: NEW_NAME,
   pass: 'taken-over',
 })
 note(
@@ -312,6 +332,34 @@ await step(
   `/organization_user?id=eq.${link}`,
 )
 await step('delete the user', 'DELETE', `/user?id=eq.${NEW}`)
+// the refused logins above left their counter for the test name
+// (auth.login_failure is written outside the failed statement). Remove it,
+// so that nothing stays - possible only where the database is local.
+try {
+  execFileSync(
+    'docker',
+    [
+      'exec',
+      '-i',
+      'ae_db',
+      'psql',
+      '-U',
+      'postgres',
+      '-d',
+      'ae',
+      '-X',
+      '-At',
+      '-v',
+      'ON_ERROR_STOP=1',
+    ],
+    {
+      input: `delete from auth.login_failure where username = '${NEW_NAME}'`,
+      stdio: ['pipe', 'ignore', 'ignore'],
+    },
+  )
+} catch {
+  console.log(`note: could not remove the login failure counter of ${NEW_NAME}`)
+}
 const gone = await call('GET', `/user?id=eq.${NEW}&select=id`, undefined, admin)
 note(
   'admin',
@@ -327,6 +375,6 @@ for (const r of results)
     `${r.role.padEnd(7)} ${r.ok ? 'ok  ' : 'FAIL'} ${String(r.status).padEnd(3)} ${r.name}${r.detail ? '  -> ' + r.detail : ''}`,
   )
 console.log(
-  `\n${results.length - failed.length} of ${results.length} requests answered with 2xx${failed.length ? ', FAILED' : ''}`,
+  `\n${results.length - failed.length} of ${results.length} checks passed${failed.length ? ', FAILED' : ''}`,
 )
 process.exit(failed.length ? 1 : 0)
