@@ -1,13 +1,15 @@
 import { useState } from 'react'
 import type { ComponentType } from 'react'
+import Alert from '@mui/material/Alert'
 import Button from '@mui/material/Button'
 import Snackbar from '@mui/material/Snackbar'
 import Dropzone from 'react-dropzone'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 
-import { apiFetch } from '../../modules/api'
+import type { ApiError } from '../../modules/api'
 import { bulkUpsert } from '../../modules/bulkUpsert'
+import { fetchByIds } from '../../modules/fetchByIds'
 import { parseImportFile } from '../../modules/parseImportFile'
 import { activeNodeArrayAtom } from '../../store'
 import { DataTable } from '../shared/DataTable'
@@ -73,6 +75,9 @@ export const ImportCollection = ({
   const [objectIds, setObjectIds] = useState<any[]>([])
   const [objectRelationIds, setObjectRelationIds] = useState<any[]>([])
   const [pCOfOriginIds, setPCOfOriginIds] = useState<any[]>([])
+  // counts the dropped files, so that every file gets its own existence
+  // check - also the same file, dropped again after a failed one
+  const [dropCount, setDropCount] = useState(0)
 
   const [count, setCount] = useState(15)
 
@@ -95,10 +100,16 @@ export const ImportCollection = ({
     queryKey: [
       spec.queryKey,
       pCId,
+      dropCount,
       objectIds.length,
       objectRelationIds.length,
       pCOfOriginIds.length,
     ],
+    // a failed request shows at once: apiFetch already repeats a GET that
+    // failed transiently (network, 502-504); react-query's three more
+    // retries would hold back a final answer like 431 for seconds behind
+    // "lade Daten..."
+    retry: false,
     queryFn: async () => {
       if (
         objectIds.length === 0 &&
@@ -107,18 +118,11 @@ export const ImportCollection = ({
       ) {
         return {}
       }
-      const fetchIds = (ids: any[]) =>
-        ids.length > 0 ?
-          apiFetch(`/object?select=id&id=in.(${ids.join(',')})`)
-        : Promise.resolve([])
+      const fetchIds = (ids: any[]) => fetchByIds({ path: '/object', ids })
       const [objects, objectRelations, pcs] = await Promise.all([
         fetchIds(objectIds),
         fetchIds(objectRelationIds),
-        pCOfOriginIds.length > 0 ?
-          apiFetch(
-            `/property_collection?select=id&id=in.(${pCOfOriginIds.join(',')})`,
-          )
-        : Promise.resolve([]),
+        fetchByIds({ path: '/property_collection', ids: pCOfOriginIds }),
       ])
       return {
         allObjects: { nodes: objects },
@@ -134,34 +138,36 @@ export const ImportCollection = ({
   const [importError, setImportError] = useState(null)
   const [checkState, setCheckState] = useState<CheckState>({})
 
-  if (error && error.message) {
-    console.log('error', error.message)
-  }
+  // a failed request says nothing about the ids: no verdict in the
+  // checklist (undefined), the request's error is shown instead
+  const checkError = error as ApiError | null
+  const areReal = (unreal: any[], ids: any[]) =>
+    checkError || isLoading || ids.length === 0 ?
+      undefined
+    : unreal.length === 0
+  const checkErrorText =
+    checkError ?
+      [checkError.status, checkError.message].filter(Boolean).join(' ')
+    : ''
 
   const objectIdsUnreal = idsUnreal({
     realIds: (data?.allObjects?.nodes ?? []).map((o: any) => o.id),
     ids: objectIds,
   })
-  const objectIdsAreReal =
-    !isLoading && objectIds.length > 0 ?
-      objectIdsUnreal.length === 0
-    : undefined
+  const objectIdsAreReal = areReal(objectIdsUnreal, objectIds)
   const objectRelationIdsUnreal = idsUnreal({
     realIds: (data?.allObjectRelations?.nodes ?? []).map((o: any) => o.id),
     ids: objectRelationIds,
   })
-  const objectRelationIdsAreReal =
-    !isLoading && objectRelationIds.length > 0 ?
-      objectRelationIdsUnreal.length === 0
-    : undefined
+  const objectRelationIdsAreReal = areReal(
+    objectRelationIdsUnreal,
+    objectRelationIds,
+  )
   const pCOfOriginIdsUnreal = idsUnreal({
     realIds: (data?.allPropertyCollections?.nodes ?? []).map((o: any) => o.id),
     ids: pCOfOriginIds,
   })
-  const pCOfOriginIdsAreReal =
-    !isLoading && pCOfOriginIds.length > 0 ?
-      pCOfOriginIdsUnreal.length === 0
-    : undefined
+  const pCOfOriginIdsAreReal = areReal(pCOfOriginIdsUnreal, pCOfOriginIds)
 
   const showImportButton =
     importData.length > 0 &&
@@ -217,6 +223,7 @@ export const ImportCollection = ({
         setObjectRelationIds(validation.objectRelationIds)
         setPCOfOriginIds(validation.pCOfOriginIds)
         setCheckState(validation.checkState)
+        setDropCount((count) => count + 1)
       }
       reader.onabort = () => console.log('file reading was aborted')
       reader.onerror = () => console.log('file reading has failed')
@@ -265,6 +272,16 @@ export const ImportCollection = ({
           objectRelationIdsAreReal={objectRelationIdsAreReal}
           pCOfOriginIdsAreReal={pCOfOriginIdsAreReal}
         />
+        {checkError && (
+          <Alert
+            severity="error"
+            className={styles.alert}
+          >
+            {`Existenz-Prüfung fehlgeschlagen: ${checkErrorText}`}
+            <br />
+            Die Datei wurde nicht importiert.
+          </Alert>
+        )}
         {!importing && (
           <div className={styles.dropzoneContainer}>
             <Dropzone
