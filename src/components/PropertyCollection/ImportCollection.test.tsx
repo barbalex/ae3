@@ -33,9 +33,10 @@ const icon = (name: 'doneIcon' | 'errorIcon') =>
   objectLine().parentElement?.querySelector(`[class*="${name}"]`)
 const importButton = () => screen.queryByRole('button', { name: 'importieren' })
 
-const renderDialog = () => {
+// retry: false keeps the other tests quick; the default of the app is 3
+const renderDialog = ({ retry = false }: { retry?: number | false } = {}) => {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry } },
   })
   render(
     <QueryClientProvider client={queryClient}>
@@ -119,5 +120,20 @@ describe('ImportCollection', () => {
     await waitFor(() => expect(icon('errorIcon')).not.toBeNull())
     expect(failedCheck()).not.toBeInTheDocument()
     expect(importButton()).not.toBeInTheDocument()
+  })
+
+  it('shows a failed check at once - no retries on top of the app default', async () => {
+    vi.mocked(fetchByIds).mockRejectedValue(new Error('Failed to fetch'))
+    renderDialog({ retry: 3 })
+
+    dropFile()
+
+    // with three retries (1, 2 and 4 seconds apart) the alert would come
+    // long after the second this lookup allows
+    expect(
+      await screen.findByText(/Existenz-Prüfung fehlgeschlagen/),
+    ).toHaveTextContent('Existenz-Prüfung fehlgeschlagen: Failed to fetch')
+    // one lookup per kind, none repeated
+    expect(fetchByIds).toHaveBeenCalledTimes(3)
   })
 })

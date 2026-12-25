@@ -105,6 +105,11 @@ export const ImportCollection = ({
       objectRelationIds.length,
       pCOfOriginIds.length,
     ],
+    // a failed request shows at once: apiFetch already repeats a GET that
+    // failed transiently (network, 502-504); react-query's three more
+    // retries would hold back a final answer like 431 for seconds behind
+    // "lade Daten..."
+    retry: false,
     queryFn: async () => {
       if (
         objectIds.length === 0 &&
