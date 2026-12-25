@@ -6,8 +6,8 @@ import Dropzone from 'react-dropzone'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 
-import { apiFetch } from '../../modules/api'
 import { bulkUpsert } from '../../modules/bulkUpsert'
+import { fetchByIds } from '../../modules/fetchByIds'
 import { parseImportFile } from '../../modules/parseImportFile'
 import { activeNodeArrayAtom } from '../../store'
 import { DataTable } from '../shared/DataTable'
@@ -107,18 +107,11 @@ export const ImportCollection = ({
       ) {
         return {}
       }
-      const fetchIds = (ids: any[]) =>
-        ids.length > 0 ?
-          apiFetch(`/object?select=id&id=in.(${ids.join(',')})`)
-        : Promise.resolve([])
+      const fetchIds = (ids: any[]) => fetchByIds({ path: '/object', ids })
       const [objects, objectRelations, pcs] = await Promise.all([
         fetchIds(objectIds),
         fetchIds(objectRelationIds),
-        pCOfOriginIds.length > 0 ?
-          apiFetch(
-            `/property_collection?select=id&id=in.(${pCOfOriginIds.join(',')})`,
-          )
-        : Promise.resolve([]),
+        fetchByIds({ path: '/property_collection', ids: pCOfOriginIds }),
       ])
       return {
         allObjects: { nodes: objects },
