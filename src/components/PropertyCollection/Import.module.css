@@ -51,6 +51,11 @@
   margin: 8px 8px 16px 8px !important;
 }
 
+/* a failed existence check: shown between the checklist and the dropzone */
+.alert {
+  margin: 0 8px;
+}
+
 .total {
   font-size: small;
   padding-left: 9px;
